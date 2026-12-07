@@ -1,1 +1,426 @@
-placeholder
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f14">
+<title>地图小抄 · 自动识别</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121821; --line:#1e2734;
+    --text:#e6edf5; --dim:#8b9bb0; --accent:#3ddc97; --warn:#ffb648;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+    overscroll-behavior:none}
+  body{display:flex;flex-direction:column;height:100dvh}
+  header{padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
+    border-bottom:1px solid var(--line);background:var(--panel);
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto}
+  header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
+  header .sub{font-size:11px;color:var(--dim);margin-top:2px}
+  .pill{font-size:11px;color:var(--dim);border:1px solid var(--line);
+    padding:4px 9px;border-radius:99px;white-space:nowrap}
+  #stage{flex:1 1 auto;position:relative;overflow:hidden;touch-action:none;background:#000;
+    display:flex;align-items:center;justify-content:center}
+  #stage canvas{display:block;max-width:100%;max-height:100%}
+  #hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    text-align:center;color:var(--dim);font-size:13px;line-height:1.9;pointer-events:none;padding:24px}
+  #hint b{color:var(--accent);font-size:15px;display:block;margin-bottom:8px}
+  footer{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);
+    padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);
+    display:flex;flex-direction:column;gap:9px}
+  .row{display:flex;gap:8px;align-items:center}
+  .row.wrap{flex-wrap:wrap}
+  button{font:inherit;font-size:13px;color:var(--text);background:#1a2230;
+    border:1px solid var(--line);border-radius:10px;padding:9px 13px;cursor:pointer;transition:.15s}
+  button:active{transform:scale(.97);background:#222d3f}
+  button.primary{background:linear-gradient(135deg,#1f8f66,#3ddc97);color:#04120c;
+    border-color:transparent;font-weight:600}
+  button.danger{color:#ff8a94;border-color:#3a1d24}
+  .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .seg button{border:0;border-radius:0;flex:1;padding:8px 6px;background:#131a24;font-size:12px}
+  .seg button.on{background:#1f8f66;color:#04120c;font-weight:600}
+  select{font:inherit;font-size:13px;color:var(--text);background:#1a2230;
+    border:1px solid var(--line);border-radius:10px;padding:9px 10px;flex:1;min-width:0}
+  .switch{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim)}
+  .switch input{width:18px;height:18px;accent-color:#3ddc97}
+  #status{font-size:11px;color:var(--dim);min-height:14px;text-align:center}
+  .match{background:#0f1a14;border:1px solid #1f4a35;border-radius:10px;padding:8px 10px;
+    font-size:12px;line-height:1.6}
+  .match b{color:var(--accent)}
+</style>
+<script src="data.js"></script>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>地图小抄 · 自动识别</h1>
+    <div class="sub">本地匹配 · 不上传 · 离线可用</div>
+  </div>
+  <div class="pill" id="countPill">0 个标记</div>
+</header>
+
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="hint">
+    <b>上传一张地图截图</b>
+    点下面「识别地图」<br>
+    自动找出是哪一张，然后点图标点
+  </div>
+</div>
+
+<footer>
+  <div class="row wrap">
+    <button id="btnPick" class="primary">识别地图</button>
+    <button id="btnOpen">打开原图</button>
+    <button id="btnSave">导出 PNG</button>
+  </div>
+
+  <div id="matchBox" class="match" style="display:none"></div>
+
+  <div class="row">
+    <div class="seg" id="segMode">
+      <button data-mode="circle" class="on">标点</button>
+      <button data-mode="text">文字</button>
+      <button data-mode="erase">擦除</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <input id="txtInput" placeholder="输入标记文字（打字后点图）"
+           style="flex:1;font:inherit;font-size:13px;color:var(--text);background:#1a2230;
+                  border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-width:0">
+  </div>
+
+  <div class="row">
+    <select id="selOpt">
+      <option value="red">红房</option>
+      <option value="safe">保险柜</option>
+      <option value="start">起点</option>
+      <option value="exit">出口</option>
+      <option value="note">备注</option>
+    </select>
+  </div>
+
+  <div class="row">
+    <label class="switch"><input type="checkbox" id="chkAutoLabel" checked>自动编号</label>
+    <button id="btnUndo" style="margin-left:auto">撤销</button>
+    <button id="btnClear" class="danger">清空</button>
+  </div>
+
+  <div id="status">就绪</div>
+</footer>
+
+<input type="file" id="fileInput" accept="image/*" style="display:none">
+<input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none">
+
+<script>
+const INDEX_B64 = window.__IDX__ || "";
+
+const COLORS = { red:'#ff4d5e', safe:'#ffb648', start:'#3ddc97', exit:'#4da3ff', note:'#c8a2ff' };
+const BASE = "https://party.0chem.com/party/";
+
+const cv       = document.getElementById('cv');
+const ctx      = cv.getContext('2d', { willReadFrequently:true });
+const stage    = document.getElementById('stage');
+const hint     = document.getElementById('hint');
+const statusEl = document.getElementById('status');
+const countPil = document.getElementById('countPill');
+const fileIn   = document.getElementById('fileInput');
+const camIn    = document.getElementById('cameraInput');
+const txtInput = document.getElementById('txtInput');
+const matchBox = document.getElementById('matchBox');
+
+let img = null;
+let marks = [];
+let mode = 'circle';
+let viewScale = 1;
+let seq = 0;
+let index = null;
+let current = null;
+
+function setStatus(t){ statusEl.textContent = t; }
+
+async function loadIndex(){
+  const bin = atob(INDEX_B64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  const ds = new DecompressionStream('gzip');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  const text = await new Response(stream).text();
+  index = JSON.parse(text);
+  setStatus('索引已加载 · ' + index.items.length + ' 张地图');
+}
+
+function fingerprintFromImage(image){
+  const W=64,H=64;
+  const c=document.createElement('canvas'); c.width=W; c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true});
+  x.drawImage(image,0,0,W,H);
+  const px=x.getImageData(0,0,W,H).data;
+  const gray=new Array(W*H);
+  for(let i=0;i<W*H;i++){
+    const r=px[i*4],g=px[i*4+1],b=px[i*4+2];
+    gray[i]=(r*0.299+g*0.587+b*0.114)|0;
+  }
+  const vals=[];
+  for(let gy=0;gy<16;gy++){
+    for(let gx=0;gx<16;gx++){
+      let s=0;
+      for(let y=gy*4;y<gy*4+4;y++)
+        for(let xx=gx*4;xx<gx*4+4;xx++)
+          s+=gray[y*W+xx];
+      vals.push(Math.round(s/16));
+    }
+  }
+  const mean=vals.reduce((a,b)=>a+b,0)/vals.length;
+  return vals.map(v=>Math.max(0,Math.min(15,Math.round((v-mean)/8+8))));
+}
+
+function matchImage(q){
+  let best=null, bestD=Infinity;
+  for(const it of index.items){
+    let d=0;
+    for(let i=0;i<q.length;i++){
+      const ref=parseInt(it.q.substr(i*2,2),16);
+      d+=Math.abs(q[i]-ref);
+      if(d>=bestD) break;
+    }
+    if(d<bestD){ bestD=d; best=it; }
+  }
+  return {item:best, dist:bestD};
+}
+
+function loadFile(f, autoMatch){
+  if(!f) return;
+  const url=URL.createObjectURL(f);
+  const image=new Image();
+  image.onload=()=>{
+    img=image; marks=[]; seq=0;
+    hint.style.display='none';
+    fitCanvas(); refresh();
+    if(autoMatch) runMatch();
+    else setStatus('已载入 '+image.naturalWidth+'×'+image.naturalHeight);
+    URL.revokeObjectURL(url);
+  };
+  image.onerror=()=>setStatus('图片载入失败');
+  image.src=url;
+}
+
+function runMatch(){
+  if(!img) return setStatus('先选图');
+  if(!index) return setStatus('索引未就绪');
+  setStatus('正在比对…');
+  setTimeout(()=>{
+    const q=fingerprintFromImage(img);
+    const {item,dist}=matchImage(q);
+    if(!item) return setStatus('未匹配');
+    current=item;
+    const name=index.maps[item.k]||item.k;
+    const fidx=item.f.replace('.webp','');
+    matchBox.style.display='block';
+    matchBox.innerHTML='匹配到：<b>'+name+'</b> · 编号 <b>'+fidx+'</b><br>'
+      +'相似距离 '+dist+'（越小越准）';
+    setStatus('匹配完成，可点图标点');
+  },20);
+}
+
+function loadOriginal(){
+  if(!current) return setStatus('先识别一次');
+  const url=BASE+current.k+'/'+current.f;
+  setStatus('加载原图…');
+  const image=new Image();
+  image.crossOrigin='anonymous';
+  image.onload=()=>{
+    img=image; marks=[]; seq=0;
+    hint.style.display='none';
+    fitCanvas(); refresh();
+    setStatus('原图已载入 '+image.naturalWidth+'×'+image.naturalHeight);
+  };
+  image.onerror=()=>setStatus('原图加载失败（跨域限制）');
+  image.src=url;
+}
+
+function fitCanvas(){
+  if(!img) return;
+  const maxW=stage.clientWidth, maxH=stage.clientHeight;
+  const scale=Math.min(maxW/img.naturalWidth, maxH/img.naturalHeight);
+  const w=Math.round(img.naturalWidth*scale), h=Math.round(img.naturalHeight*scale);
+  const dpr=window.devicePixelRatio||1;
+  cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr);
+  cv.style.width=w+'px'; cv.style.height=h+'px';
+  viewScale=scale;
+  draw();
+}
+
+function draw(){
+  if(!img) return;
+  const dpr=window.devicePixelRatio||1;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,cv.width/dpr,cv.height/dpr);
+  ctx.drawImage(img,0,0,cv.width/dpr,cv.height/dpr);
+  marks.forEach(m=>drawMark(m));
+}
+
+function drawMark(m){
+  const sx=m.x*viewScale, sy=m.y*viewScale;
+  const color=COLORS[m.opt]||COLORS.note;
+  if(m.type==='circle'){
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sx,sy,13,0,Math.PI*2);
+    ctx.lineWidth=2.5; ctx.strokeStyle=color; ctx.stroke();
+    ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fill();
+    if(m.label){
+      ctx.font='600 11px -apple-system,sans-serif';
+      ctx.fillStyle=color; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(m.label,sx,sy+.5);
+    }
+    ctx.restore();
+  }else{
+    ctx.save();
+    ctx.font='600 14px -apple-system,sans-serif';
+    const t=m.label||'标记';
+    const w=ctx.measureText(t).width;
+    const padX=7,boxH=20;
+    roundRect(sx-padX,sy-boxH/2,w+padX*2,boxH,6);
+    ctx.fillStyle='rgba(0,0,0,.62)'; ctx.fill();
+    ctx.strokeStyle=color; ctx.lineWidth=1.5; ctx.stroke();
+    ctx.fillStyle=color; ctx.textAlign='left'; ctx.textBaseline='middle';
+    ctx.fillText(t,sx,sy+.5);
+    ctx.restore();
+  }
+}
+
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function toImg(cx,cy){
+  const r=cv.getBoundingClientRect();
+  return {x:(cx-r.left)/viewScale, y:(cy-r.top)/viewScale};
+}
+
+cv.addEventListener('pointerdown',e=>{
+  if(!img) return;
+  const {x,y}=toImg(e.clientX,e.clientY);
+  if(x<0||y<0||x>img.naturalWidth||y>img.naturalHeight) return;
+  const opt=document.getElementById('selOpt').value;
+
+  if(mode==='erase'){
+    let bi=-1,bd=Infinity;
+    marks.forEach((m,i)=>{
+      const d=Math.hypot((m.x-x)*viewScale,(m.y-y)*viewScale);
+      if(d<30&&d<bd){bd=d;bi=i;}
+    });
+    if(bi>=0){ marks.splice(bi,1); draw(); refresh(); setStatus('已删除'); }
+    else setStatus('附近没有标记');
+    return;
+  }
+  if(mode==='text'){
+    const t=txtInput.value.trim()||'标记';
+    marks.push({x,y,type:'text',label:t,opt});
+    draw(); refresh(); setStatus('已加文字：'+t);
+    return;
+  }
+  let label='';
+  if(document.getElementById('chkAutoLabel').checked) label=String(++seq);
+  marks.push({x,y,type:'circle',label,opt});
+  draw(); refresh(); setStatus('已加标记 '+label);
+});
+
+function exportPNG(){
+  if(!img) return setStatus('先选图');
+  const out=document.createElement('canvas');
+  out.width=img.naturalWidth; out.height=img.naturalHeight;
+  const o=out.getContext('2d');
+  o.drawImage(img,0,0);
+  const inv=1/viewScale;
+  marks.forEach(m=>{
+    const color=COLORS[m.opt]||COLORS.note;
+    if(m.type==='circle'){
+      o.beginPath(); o.arc(m.x,m.y,13*inv,0,Math.PI*2);
+      o.lineWidth=2.5*inv; o.strokeStyle=color; o.stroke();
+      o.fillStyle='rgba(0,0,0,.35)'; o.fill();
+      if(m.label){
+        o.font='600 '+(11*inv)+'px -apple-system,sans-serif';
+        o.fillStyle=color; o.textAlign='center'; o.textBaseline='middle';
+        o.fillText(m.label,m.x,m.y+.5*inv);
+      }
+    }else{
+      o.font='600 '+(14*inv)+'px -apple-system,sans-serif';
+      const t=m.label||'标记';
+      const w=o.measureText(t).width;
+      const padX=7*inv,h=20*inv;
+      o.fillStyle='rgba(0,0,0,.62)';
+      o.fillRect(m.x-padX,m.y-h/2,w+padX*2,h);
+      o.strokeStyle=color; o.lineWidth=1.5*inv;
+      o.strokeRect(m.x-padX,m.y-h/2,w+padX*2,h);
+      o.fillStyle=color; o.textAlign='left'; o.textBaseline='middle';
+      o.fillText(t,m.x,m.y+.5*inv);
+    }
+  });
+  out.toBlob(b=>{
+    const u=URL.createObjectURL(b);
+    const a=document.createElement('a');
+    a.href=u; a.download='小抄_'+Date.now()+'.png';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(u),3000);
+    setStatus('已导出 PNG');
+  },'image/png');
+}
+
+function refresh(){ countPil.textContent=marks.length+' 个标记'; }
+
+document.getElementById('btnPick').onclick=()=>{
+  if(/iPhone|iPad/i.test(navigator.userAgent) && !window.matchMedia('(pointer:fine)').matches){
+    const cam=confirm('直接拍照？\n\n确定=相机\n取消=相册');
+    (cam?camIn:fileIn).click();
+  } else fileIn.click();
+};
+fileIn.onchange=e=>loadFile(e.target.files[0],true);
+camIn.onchange =e=>loadFile(e.target.files[0],true);
+
+document.getElementById('btnOpen').onclick=loadOriginal;
+document.getElementById('btnSave').onclick=exportPNG;
+
+document.getElementById('btnUndo').onclick=()=>{marks.pop();draw();refresh();setStatus('已撤销');};
+document.getElementById('btnClear').onclick=()=>{
+  if(!marks.length) return;
+  marks=[];seq=0;draw();refresh();setStatus('已清空');
+};
+
+document.querySelectorAll('#segMode button').forEach(b=>{
+  b.onclick=()=>{
+    mode=b.dataset.mode;
+    document.querySelectorAll('#segMode button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    setStatus('模式：'+b.textContent);
+  };
+});
+
+window.addEventListener('resize',()=>{if(img)fitCanvas();});
+window.addEventListener('orientationchange',()=>setTimeout(()=>{if(img)fitCanvas();},200));
+['dragover','drop'].forEach(ev=>{
+  stage.addEventListener(ev,e=>{
+    e.preventDefault();
+    if(ev==='drop'&&e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0],true);
+  });
+});
+
+loadIndex().then(()=>setStatus('就绪 · 点「识别地图」开始')).catch(err=>{
+  setStatus('索引加载失败：'+err.message);
+});
+</script>
+</body>
+</html>

@@ -77,7 +77,7 @@
 <footer>
   <div class="row wrap">
     <button id="btnPick" class="primary">识别地图</button>
-    <button id="btnOpen">打开原图</button>
+    <button id="btnOpen">看原图</button>
     <button id="btnSave">导出 PNG</button>
   </div>
 
@@ -239,17 +239,8 @@ function runMatch(){
 function loadOriginal(){
   if(!current) return setStatus('先识别一次');
   const url=BASE+current.k+'/'+current.f;
-  setStatus('加载原图…');
-  const image=new Image();
-  image.crossOrigin='anonymous';
-  image.onload=()=>{
-    img=image; marks=[]; seq=0;
-    hint.style.display='none';
-    fitCanvas(); refresh();
-    setStatus('原图已载入 '+image.naturalWidth+'×'+image.naturalHeight);
-  };
-  image.onerror=()=>setStatus('原图加载失败（跨域限制）');
-  image.src=url;
+  window.open(url,'_blank');
+  setStatus('已在新标签打开原图，对照看即可');
 }
 
 function fitCanvas(){

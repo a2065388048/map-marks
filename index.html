@@ -6,26 +6,20 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b0f14">
-<title>地图小抄 · 标点工具</title>
+<title>地图小抄 · 自动识别</title>
 <style>
   :root{
-    --bg:#0b0f14;
-    --panel:#121821;
-    --line:#1e2734;
-    --text:#e6edf5;
-    --dim:#8b9bb0;
-    --accent:#3ddc97;
+    --bg:#0b0f14; --panel:#121821; --line:#1e2734;
+    --text:#e6edf5; --dim:#8b9bb0; --accent:#3ddc97;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
     overscroll-behavior:none}
   body{display:flex;flex-direction:column;height:100dvh}
-  header{
-    padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
+  header{padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;
     border-bottom:1px solid var(--line);background:var(--panel);
-    display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto;
-  }
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto}
   header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.5px}
   header .sub{font-size:11px;color:var(--dim);margin-top:2px}
   .pill{font-size:11px;color:var(--dim);border:1px solid var(--line);
@@ -55,14 +49,18 @@
   .switch{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim)}
   .switch input{width:18px;height:18px;accent-color:#3ddc97}
   #status{font-size:11px;color:var(--dim);min-height:14px;text-align:center}
+  .match{background:#0f1a14;border:1px solid #1f4a35;border-radius:10px;padding:8px 10px;
+    font-size:12px;line-height:1.6}
+  .match b{color:var(--accent)}
 </style>
+<script src="auto/data.js"></script>
 </head>
 <body>
 
 <header>
   <div>
-    <h1>地图小抄 · 标点工具</h1>
-    <div class="sub">本地运行 · 不上传 · 离线可用</div>
+    <h1>地图小抄 · 自动识别</h1>
+    <div class="sub">本地匹配 · 不上传 · 337 张地图</div>
   </div>
   <div class="pill" id="countPill">0 个标记</div>
 </header>
@@ -70,18 +68,20 @@
 <div id="stage">
   <canvas id="cv"></canvas>
   <div id="hint">
-    <b>先选一张地图截图</b>
-    点下面「选图 / 拍照」<br>
-    选好后手指点图就能加标记
+    <b>上传一张地图截图</b>
+    点下面「识别地图」<br>
+    自动找出是哪一张，然后点图标点
   </div>
 </div>
 
 <footer>
   <div class="row wrap">
-    <button id="btnPick" class="primary">选图 / 拍照</button>
-    <button id="btnAuto">自动找红区</button>
+    <button id="btnPick" class="primary">识别地图</button>
+    <button id="btnOpen">打开原图</button>
     <button id="btnSave">导出 PNG</button>
   </div>
+
+  <div id="matchBox" class="match" style="display:none"></div>
 
   <div class="row">
     <div class="seg" id="segMode">
@@ -98,12 +98,6 @@
   </div>
 
   <div class="row">
-    <select id="selMap">
-      <option value="超市">好蛋来超市</option>
-      <option value="古堡">温格斯古堡</option>
-      <option value="疯人院">疯人院</option>
-      <option value="其他">其他地图</option>
-    </select>
     <select id="selOpt">
       <option value="red">红房</option>
       <option value="safe">保险柜</option>
@@ -115,7 +109,6 @@
 
   <div class="row">
     <label class="switch"><input type="checkbox" id="chkAutoLabel" checked>自动编号</label>
-    <label class="switch"><input type="checkbox" id="chkGrid">显示网格</label>
     <button id="btnUndo" style="margin-left:auto">撤销</button>
     <button id="btnClear" class="danger">清空</button>
   </div>
@@ -127,326 +120,306 @@
 <input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none">
 
 <script>
-(() => {
-  'use strict';
+const INDEX_B64 = window.__IDX__ || "";
+const COLORS = { red:'#ff4d5e', safe:'#ffb648', start:'#3ddc97', exit:'#4da3ff', note:'#c8a2ff' };
+const BASE = "https://party.0chem.com/party/";
 
-  const cv       = document.getElementById('cv');
-  const ctx      = cv.getContext('2d', { willReadFrequently: true });
-  const stage    = document.getElementById('stage');
-  const hint     = document.getElementById('hint');
-  const statusEl = document.getElementById('status');
-  const countPil = document.getElementById('countPill');
-  const fileIn   = document.getElementById('fileInput');
-  const camIn    = document.getElementById('cameraInput');
-  const txtInput = document.getElementById('txtInput');
+const cv       = document.getElementById('cv');
+const ctx      = cv.getContext('2d', { willReadFrequently:true });
+const stage    = document.getElementById('stage');
+const hint     = document.getElementById('hint');
+const statusEl = document.getElementById('status');
+const countPil = document.getElementById('countPill');
+const fileIn   = document.getElementById('fileInput');
+const camIn    = document.getElementById('cameraInput');
+const txtInput = document.getElementById('txtInput');
+const matchBox = document.getElementById('matchBox');
 
-  let img = null;
-  let marks = [];
-  let mode = 'circle';
-  let viewScale = 1;
-  let seq = 0;
+let img = null, marks = [], mode = 'circle', viewScale = 1, seq = 0, index = null, current = null;
 
-  const COLORS = {
-    red:   '#ff4d5e',
-    safe:  '#ffb648',
-    start: '#3ddc97',
-    exit:  '#4da3ff',
-    note:  '#c8a2ff',
+function setStatus(t){ statusEl.textContent = t; }
+
+async function loadIndex(){
+  const bin = atob(INDEX_B64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  const ds = new DecompressionStream('gzip');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  const text = await new Response(stream).text();
+  index = JSON.parse(text);
+  setStatus('索引已加载 · ' + index.items.length + ' 张地图');
+}
+
+function fingerprintFromImage(image){
+  const W=64,H=64;
+  const c=document.createElement('canvas'); c.width=W; c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true});
+  x.drawImage(image,0,0,W,H);
+  const px=x.getImageData(0,0,W,H).data;
+  const gray=new Array(W*H);
+  for(let i=0;i<W*H;i++){
+    const r=px[i*4],g=px[i*4+1],b=px[i*4+2];
+    gray[i]=(r*0.299+g*0.587+b*0.114)|0;
+  }
+  const g16=[];
+  for(let gy=0;gy<16;gy++){
+    for(let gx=0;gx<16;gx++){
+      let s=0;
+      for(let y=gy*4;y<gy*4+4;y++)
+        for(let xx=gx*4;xx<gx*4+4;xx++)
+          s+=gray[y*W+xx];
+      g16.push(Math.round(s/16));
+    }
+  }
+  const mean=g16.reduce((a,b)=>a+b,0)/g16.length;
+  const q16=g16.map(v=>Math.max(0,Math.min(15,Math.round((v-mean)/8+8))));
+  const q=[];
+  for(let gy=0;gy<12;gy++){
+    for(let gx=0;gx<12;gx++){
+      const y=Math.floor(gy*16/12), x=Math.floor(gx*16/12);
+      q.push(q16[y*16+x]>>1);
+    }
+  }
+  return q;
+}
+
+function matchImage(q){
+  let best=null, bestD=Infinity;
+  for(const raw of index.items){
+    let d=0;
+    for(let i=0;i<q.length;i++){
+      d+=Math.abs(q[i]-parseInt(raw[2][i],16));
+      if(d>=bestD) break;
+    }
+    if(d<bestD){ bestD=d; best={k:raw[0],f:raw[1]}; }
+  }
+  return {item:best, dist:bestD};
+}
+
+function loadFile(f, autoMatch){
+  if(!f) return;
+  const url=URL.createObjectURL(f);
+  const image=new Image();
+  image.onload=()=>{
+    img=image; marks=[]; seq=0;
+    hint.style.display='none';
+    fitCanvas(); refresh();
+    if(autoMatch) runMatch();
+    else setStatus('已载入 '+image.naturalWidth+'×'+image.naturalHeight);
+    URL.revokeObjectURL(url);
   };
+  image.onerror=()=>setStatus('图片载入失败');
+  image.src=url;
+}
 
-  function setStatus(t){ statusEl.textContent = t; }
+function runMatch(){
+  if(!img) return setStatus('先选图');
+  if(!index) return setStatus('索引未就绪');
+  setStatus('正在比对…');
+  setTimeout(()=>{
+    const q=fingerprintFromImage(img);
+    const {item,dist}=matchImage(q);
+    if(!item) return setStatus('未匹配');
+    current=item;
+    const name=index.maps[item.k]||item.k;
+    matchBox.style.display='block';
+    matchBox.innerHTML='匹配到：<b>'+name+'</b> · 编号 <b>'+item.f.replace('.webp','')+'</b><br>'
+      +'相似距离 '+dist+'（越小越准）';
+    setStatus('匹配完成，可点图标点');
+  },20);
+}
 
-  function fitCanvas(){
-    if (!img) return;
-    const maxW = stage.clientWidth;
-    const maxH = stage.clientHeight;
-    const scale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
-    const w = Math.round(img.naturalWidth * scale);
-    const h = Math.round(img.naturalHeight * scale);
-    const dpr = window.devicePixelRatio || 1;
-    cv.width  = Math.round(w * dpr);
-    cv.height = Math.round(h * dpr);
-    cv.style.width  = w + 'px';
-    cv.style.height = h + 'px';
-    viewScale = scale;
-    draw();
-  }
+function loadOriginal(){
+  if(!current) return setStatus('先识别一次');
+  const url=BASE+current.k+'/'+current.f;
+  setStatus('加载原图…');
+  const image=new Image();
+  image.crossOrigin='anonymous';
+  image.onload=()=>{
+    img=image; marks=[]; seq=0;
+    hint.style.display='none';
+    fitCanvas(); refresh();
+    setStatus('原图已载入 '+image.naturalWidth+'×'+image.naturalHeight);
+  };
+  image.onerror=()=>setStatus('原图加载失败（跨域限制）');
+  image.src=url;
+}
 
-  function draw(){
-    if (!img) return;
-    const dpr = window.devicePixelRatio || 1;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cv.width / dpr, cv.height / dpr);
-    ctx.drawImage(img, 0, 0, cv.width / dpr, cv.height / dpr);
+function fitCanvas(){
+  if(!img) return;
+  const maxW=stage.clientWidth, maxH=stage.clientHeight;
+  const scale=Math.min(maxW/img.naturalWidth, maxH/img.naturalHeight);
+  const w=Math.round(img.naturalWidth*scale), h=Math.round(img.naturalHeight*scale);
+  const dpr=window.devicePixelRatio||1;
+  cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr);
+  cv.style.width=w+'px'; cv.style.height=h+'px';
+  viewScale=scale;
+  draw();
+}
 
-    if (document.getElementById('chkGrid').checked){
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255,255,255,.10)';
-      ctx.lineWidth = 1;
-      const step = 40;
-      for (let x = 0; x < cv.width / dpr; x += step){
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, cv.height / dpr); ctx.stroke();
-      }
-      for (let y = 0; y < cv.height / dpr; y += step){
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(cv.width / dpr, y); ctx.stroke();
-      }
-      ctx.restore();
+function draw(){
+  if(!img) return;
+  const dpr=window.devicePixelRatio||1;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,cv.width/dpr,cv.height/dpr);
+  ctx.drawImage(img,0,0,cv.width/dpr,cv.height/dpr);
+  marks.forEach(m=>drawMark(m));
+}
+
+function drawMark(m){
+  const sx=m.x*viewScale, sy=m.y*viewScale;
+  const color=COLORS[m.opt]||COLORS.note;
+  if(m.type==='circle'){
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sx,sy,13,0,Math.PI*2);
+    ctx.lineWidth=2.5; ctx.strokeStyle=color; ctx.stroke();
+    ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fill();
+    if(m.label){
+      ctx.font='600 11px -apple-system,sans-serif';
+      ctx.fillStyle=color; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(m.label,sx,sy+.5);
     }
-    marks.forEach((m) => drawMark(m));
+    ctx.restore();
+  }else{
+    ctx.save();
+    ctx.font='600 14px -apple-system,sans-serif';
+    const t=m.label||'标记';
+    const w=ctx.measureText(t).width;
+    const padX=7,boxH=20;
+    roundRect(sx-padX,sy-boxH/2,w+padX*2,boxH,6);
+    ctx.fillStyle='rgba(0,0,0,.62)'; ctx.fill();
+    ctx.strokeStyle=color; ctx.lineWidth=1.5; ctx.stroke();
+    ctx.fillStyle=color; ctx.textAlign='left'; ctx.textBaseline='middle';
+    ctx.fillText(t,sx,sy+.5);
+    ctx.restore();
   }
+}
 
-  function drawMark(m){
-    const sx = m.x * viewScale;
-    const sy = m.y * viewScale;
-    const color = COLORS[m.opt] || COLORS.note;
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
 
-    if (m.type === 'circle'){
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(sx, sy, 13, 0, Math.PI * 2);
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = color;
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(0,0,0,.35)';
-      ctx.fill();
-      if (m.label){
-        ctx.font = '600 11px -apple-system,sans-serif';
-        ctx.fillStyle = color;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(m.label, sx, sy + 0.5);
-      }
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.font = '600 14px -apple-system,sans-serif';
-      const t = m.label || '标记';
-      const w = ctx.measureText(t).width;
-      const padX = 7, boxH = 20;
-      roundRect(sx - padX, sy - boxH / 2, w + padX * 2, boxH, 6);
-      ctx.fillStyle = 'rgba(0,0,0,.62)';
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(t, sx, sy + 0.5);
-      ctx.restore();
-    }
-  }
+function toImg(cx,cy){
+  const r=cv.getBoundingClientRect();
+  return {x:(cx-r.left)/viewScale, y:(cy-r.top)/viewScale};
+}
 
-  function roundRect(x, y, w, h, r){
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
+cv.addEventListener('pointerdown',e=>{
+  if(!img) return;
+  const {x,y}=toImg(e.clientX,e.clientY);
+  if(x<0||y<0||x>img.naturalWidth||y>img.naturalHeight) return;
+  const opt=document.getElementById('selOpt').value;
 
-  function toImageCoords(clientX, clientY){
-    const rect = cv.getBoundingClientRect();
-    return { x: (clientX - rect.left) / viewScale, y: (clientY - rect.top) / viewScale };
-  }
-
-  cv.addEventListener('pointerdown', (e) => {
-    if (!img) return;
-    const { x, y } = toImageCoords(e.clientX, e.clientY);
-    if (x < 0 || y < 0 || x > img.naturalWidth || y > img.naturalHeight) return;
-    const opt = document.getElementById('selOpt').value;
-
-    if (mode === 'erase'){
-      let bestI = -1, bestD = Infinity;
-      marks.forEach((m, i) => {
-        const d = Math.hypot((m.x - x) * viewScale, (m.y - y) * viewScale);
-        if (d < 30 && d < bestD){ bestD = d; bestI = i; }
-      });
-      if (bestI >= 0){ marks.splice(bestI, 1); draw(); refreshCount(); setStatus('已删除一个标记'); }
-      else setStatus('附近没有标记');
-      return;
-    }
-
-    if (mode === 'text'){
-      const t = txtInput.value.trim() || '标记';
-      marks.push({ x, y, type: 'text', label: t, opt });
-      draw(); refreshCount(); setStatus('已加文字标记：' + t);
-      return;
-    }
-
-    let label = '';
-    if (document.getElementById('chkAutoLabel').checked) label = String(++seq);
-    marks.push({ x, y, type: 'circle', label, opt });
-    draw(); refreshCount(); setStatus('已加标记 ' + label);
-  });
-
-  function autoFindRed(){
-    if (!img){ setStatus('先选图'); return; }
-    setStatus('正在分析颜色…');
-    setTimeout(() => {
-      const off = document.createElement('canvas');
-      const s = Math.min(1, 900 / img.naturalWidth);
-      off.width  = Math.round(img.naturalWidth  * s);
-      off.height = Math.round(img.naturalHeight * s);
-      const octx = off.getContext('2d', { willReadFrequently: true });
-      octx.drawImage(img, 0, 0, off.width, off.height);
-      const data = octx.getImageData(0, 0, off.width, off.height).data;
-      const W = off.width, H = off.height;
-
-      const mask = new Uint8Array(W * H);
-      for (let i = 0, p = 0; i < data.length; i += 4, p++){
-        const r = data[i], g = data[i+1], b = data[i+2];
-        if (r > 120 && r > g * 1.55 && r > b * 1.4 && g < 150) mask[p] = 1;
-      }
-
-      const visited = new Uint8Array(W * H);
-      const regions = [];
-      const stack = new Int32Array(W * H);
-      const minPixels = Math.max(40, Math.round(W * H * 0.0004));
-
-      for (let start = 0; start < W * H; start++){
-        if (!mask[start] || visited[start]) continue;
-        let top = 0; stack[top++] = start; visited[start] = 1;
-        let minX = W, maxX = 0, minY = H, maxY = 0, count = 0, sumX = 0, sumY = 0;
-        while (top > 0){
-          const p = stack[--top];
-          const x = p % W, y = (p - x) / W;
-          count++; sumX += x; sumY += y;
-          if (x < minX) minX = x; if (x > maxX) maxX = x;
-          if (y < minY) minY = y; if (y > maxY) maxY = y;
-          if (x > 0   && mask[p-1] && !visited[p-1]){ visited[p-1] = 1; stack[top++] = p-1; }
-          if (x < W-1 && mask[p+1] && !visited[p+1]){ visited[p+1] = 1; stack[top++] = p+1; }
-          if (y > 0   && mask[p-W] && !visited[p-W]){ visited[p-W] = 1; stack[top++] = p-W; }
-          if (y < H-1 && mask[p+W] && !visited[p+W]){ visited[p+W] = 1; stack[top++] = p+W; }
-        }
-        if (count >= minPixels){
-          regions.push({ cx: sumX / count / s, cy: sumY / count / s, area: count / (s * s) });
-        }
-      }
-
-      regions.sort((a, b) => b.area - a.area);
-      const top = regions.slice(0, 30);
-      if (!top.length){ setStatus('没找到明显的红色区域'); return; }
-      top.forEach((r) => marks.push({ x: r.cx, y: r.cy, type: 'circle', label: '', opt: 'red' }));
-      draw(); refreshCount(); setStatus('找到 ' + top.length + ' 个红色区域');
-    }, 30);
-  }
-
-  function exportPNG(){
-    if (!img){ setStatus('先选图'); return; }
-    const out = document.createElement('canvas');
-    out.width = img.naturalWidth; out.height = img.naturalHeight;
-    const octx = out.getContext('2d');
-    octx.drawImage(img, 0, 0);
-    const inv = 1 / viewScale;
-
-    marks.forEach((m) => {
-      const color = COLORS[m.opt] || COLORS.note;
-      if (m.type === 'circle'){
-        octx.beginPath();
-        octx.arc(m.x, m.y, 13 * inv, 0, Math.PI * 2);
-        octx.lineWidth = 2.5 * inv;
-        octx.strokeStyle = color;
-        octx.stroke();
-        octx.fillStyle = 'rgba(0,0,0,.35)';
-        octx.fill();
-        if (m.label){
-          octx.font = `600 ${11 * inv}px -apple-system,sans-serif`;
-          octx.fillStyle = color;
-          octx.textAlign = 'center';
-          octx.textBaseline = 'middle';
-          octx.fillText(m.label, m.x, m.y + 0.5 * inv);
-        }
-      } else {
-        octx.font = `600 ${14 * inv}px -apple-system,sans-serif`;
-        const t = m.label || '标记';
-        const w = octx.measureText(t).width;
-        const padX = 7 * inv, h = 20 * inv;
-        octx.fillStyle = 'rgba(0,0,0,.62)';
-        octx.fillRect(m.x - padX, m.y - h / 2, w + padX * 2, h);
-        octx.strokeStyle = color;
-        octx.lineWidth = 1.5 * inv;
-        octx.strokeRect(m.x - padX, m.y - h / 2, w + padX * 2, h);
-        octx.fillStyle = color;
-        octx.textAlign = 'left';
-        octx.textBaseline = 'middle';
-        octx.fillText(t, m.x, m.y + 0.5 * inv);
-      }
+  if(mode==='erase'){
+    let bi=-1,bd=Infinity;
+    marks.forEach((m,i)=>{
+      const d=Math.hypot((m.x-x)*viewScale,(m.y-y)*viewScale);
+      if(d<30&&d<bd){bd=d;bi=i;}
     });
-
-    out.toBlob((blob) => {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = '小抄_' + document.getElementById('selMap').value + '_' + Date.now() + '.png';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
-      setStatus('已导出 PNG');
-    }, 'image/png');
+    if(bi>=0){ marks.splice(bi,1); draw(); refresh(); setStatus('已删除'); }
+    else setStatus('附近没有标记');
+    return;
   }
-
-  function loadFile(f){
-    if (!f) return;
-    const url = URL.createObjectURL(f);
-    const image = new Image();
-    image.onload = () => {
-      img = image; marks = []; seq = 0;
-      hint.style.display = 'none';
-      fitCanvas(); refreshCount();
-      setStatus('已载入 ' + image.naturalWidth + '×' + image.naturalHeight);
-      URL.revokeObjectURL(url);
-    };
-    image.onerror = () => setStatus('图片载入失败');
-    image.src = url;
+  if(mode==='text'){
+    const t=txtInput.value.trim()||'标记';
+    marks.push({x,y,type:'text',label:t,opt});
+    draw(); refresh(); setStatus('已加文字：'+t);
+    return;
   }
+  let label='';
+  if(document.getElementById('chkAutoLabel').checked) label=String(++seq);
+  marks.push({x,y,type:'circle',label,opt});
+  draw(); refresh(); setStatus('已加标记 '+label);
+});
 
-  function refreshCount(){ countPil.textContent = marks.length + ' 个标记'; }
-
-  document.getElementById('btnPick').onclick = () => {
-    if (/iPhone|iPad/i.test(navigator.userAgent) && !window.matchMedia('(pointer:fine)').matches){
-      const useCam = confirm('要直接拍照吗？\n\n确定 = 打开相机\n取消 = 从相册选');
-      (useCam ? camIn : fileIn).click();
-    } else fileIn.click();
-  };
-
-  fileIn.onchange = (e) => loadFile(e.target.files[0]);
-  camIn.onchange  = (e) => loadFile(e.target.files[0]);
-  document.getElementById('btnAuto').onclick = autoFindRed;
-  document.getElementById('btnSave').onclick = exportPNG;
-
-  document.getElementById('btnUndo').onclick = () => {
-    marks.pop(); draw(); refreshCount(); setStatus('已撤销');
-  };
-  document.getElementById('btnClear').onclick = () => {
-    if (!marks.length) return;
-    marks = []; seq = 0; draw(); refreshCount(); setStatus('已清空标记');
-  };
-
-  document.querySelectorAll('#segMode button').forEach((b) => {
-    b.onclick = () => {
-      mode = b.dataset.mode;
-      document.querySelectorAll('#segMode button').forEach((x) => x.classList.remove('on'));
-      b.classList.add('on');
-      setStatus('模式：' + b.textContent);
-    };
+function exportPNG(){
+  if(!img) return setStatus('先选图');
+  const out=document.createElement('canvas');
+  out.width=img.naturalWidth; out.height=img.naturalHeight;
+  const o=out.getContext('2d');
+  o.drawImage(img,0,0);
+  const inv=1/viewScale;
+  marks.forEach(m=>{
+    const color=COLORS[m.opt]||COLORS.note;
+    if(m.type==='circle'){
+      o.beginPath(); o.arc(m.x,m.y,13*inv,0,Math.PI*2);
+      o.lineWidth=2.5*inv; o.strokeStyle=color; o.stroke();
+      o.fillStyle='rgba(0,0,0,.35)'; o.fill();
+      if(m.label){
+        o.font='600 '+(11*inv)+'px -apple-system,sans-serif';
+        o.fillStyle=color; o.textAlign='center'; o.textBaseline='middle';
+        o.fillText(m.label,m.x,m.y+.5*inv);
+      }
+    }else{
+      o.font='600 '+(14*inv)+'px -apple-system,sans-serif';
+      const t=m.label||'标记';
+      const w=o.measureText(t).width;
+      const padX=7*inv,h=20*inv;
+      o.fillStyle='rgba(0,0,0,.62)';
+      o.fillRect(m.x-padX,m.y-h/2,w+padX*2,h);
+      o.strokeStyle=color; o.lineWidth=1.5*inv;
+      o.strokeRect(m.x-padX,m.y-h/2,w+padX*2,h);
+      o.fillStyle=color; o.textAlign='left'; o.textBaseline='middle';
+      o.fillText(t,m.x,m.y+.5*inv);
+    }
   });
+  out.toBlob(b=>{
+    const u=URL.createObjectURL(b);
+    const a=document.createElement('a');
+    a.href=u; a.download='小抄_'+Date.now()+'.png';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(u),3000);
+    setStatus('已导出 PNG');
+  },'image/png');
+}
 
-  document.getElementById('chkGrid').onchange = draw;
-  window.addEventListener('resize', () => { if (img) fitCanvas(); });
-  window.addEventListener('orientationchange', () => setTimeout(() => { if (img) fitCanvas(); }, 200));
-  ['dragover','drop'].forEach((ev) => {
-    stage.addEventListener(ev, (e) => {
-      e.preventDefault();
-      if (ev === 'drop' && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
-    });
+function refresh(){ countPil.textContent=marks.length+' 个标记'; }
+
+document.getElementById('btnPick').onclick=()=>{
+  if(/iPhone|iPad/i.test(navigator.userAgent) && !window.matchMedia('(pointer:fine)').matches){
+    const cam=confirm('直接拍照？\n\n确定=相机\n取消=相册');
+    (cam?camIn:fileIn).click();
+  } else fileIn.click();
+};
+fileIn.onchange=e=>loadFile(e.target.files[0],true);
+camIn.onchange =e=>loadFile(e.target.files[0],true);
+
+document.getElementById('btnOpen').onclick=loadOriginal;
+document.getElementById('btnSave').onclick=exportPNG;
+
+document.getElementById('btnUndo').onclick=()=>{marks.pop();draw();refresh();setStatus('已撤销');};
+document.getElementById('btnClear').onclick=()=>{
+  if(!marks.length) return;
+  marks=[];seq=0;draw();refresh();setStatus('已清空');
+};
+
+document.querySelectorAll('#segMode button').forEach(b=>{
+  b.onclick=()=>{
+    mode=b.dataset.mode;
+    document.querySelectorAll('#segMode button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    setStatus('模式：'+b.textContent);
+  };
+});
+
+window.addEventListener('resize',()=>{if(img)fitCanvas();});
+window.addEventListener('orientationchange',()=>setTimeout(()=>{if(img)fitCanvas();},200));
+['dragover','drop'].forEach(ev=>{
+  stage.addEventListener(ev,e=>{
+    e.preventDefault();
+    if(ev==='drop'&&e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0],true);
   });
+});
 
-  setStatus('就绪 · 先选一张地图截图');
-})();
+loadIndex().then(()=>setStatus('就绪 · 点「识别地图」开始')).catch(err=>{
+  setStatus('索引加载失败：'+err.message);
+});
 </script>
 </body>
 </html>

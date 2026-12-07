@@ -10,7 +10,7 @@
 <style>
   :root{
     --bg:#0b0f14; --panel:#121821; --line:#1e2734;
-    --text:#e6edf5; --dim:#8b9bb0; --accent:#3ddc97; --warn:#ffb648;
+    --text:#e6edf5; --dim:#8b9bb0; --accent:#3ddc97;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--text);
@@ -168,26 +168,35 @@ function fingerprintFromImage(image){
     const r=px[i*4],g=px[i*4+1],b=px[i*4+2];
     gray[i]=(r*0.299+g*0.587+b*0.114)|0;
   }
-  const vals=[];
+  const g16=[];
   for(let gy=0;gy<16;gy++){
     for(let gx=0;gx<16;gx++){
       let s=0;
       for(let y=gy*4;y<gy*4+4;y++)
         for(let xx=gx*4;xx<gx*4+4;xx++)
           s+=gray[y*W+xx];
-      vals.push(Math.round(s/16));
+      g16.push(Math.round(s/16));
     }
   }
-  const mean=vals.reduce((a,b)=>a+b,0)/vals.length;
-  return vals.map(v=>Math.max(0,Math.min(15,Math.round((v-mean)/8+8))));
+  const mean=g16.reduce((a,b)=>a+b,0)/g16.length;
+  const q16=g16.map(v=>Math.max(0,Math.min(15,Math.round((v-mean)/8+8))));
+  const q=[];
+  for(let gy=0;gy<12;gy++){
+    for(let gx=0;gx<12;gx++){
+      const y=Math.floor(gy*16/12), x=Math.floor(gx*16/12);
+      q.push(q16[y*16+x]>>1);
+    }
+  }
+  return q;
 }
 
 function matchImage(q){
   let best=null, bestD=Infinity;
-  for(const it of index.items){
+  for(const raw of index.items){
+    const it={k:raw[0],f:raw[1],q:raw[2]};
     let d=0;
     for(let i=0;i<q.length;i++){
-      const ref=parseInt(it.q.substr(i*2,2),16);
+      const ref=parseInt(it.q[i],16);
       d+=Math.abs(q[i]-ref);
       if(d>=bestD) break;
     }
